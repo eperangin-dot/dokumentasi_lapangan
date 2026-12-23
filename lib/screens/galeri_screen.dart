@@ -18,8 +18,15 @@ class GaleriScreen extends StatefulWidget {
 
 class _GaleriScreenState extends State<GaleriScreen> {
   final Set<String> _selectedIds = {};
+  final TextEditingController _searchController = TextEditingController();
 
   bool get _isSelectionMode => _selectedIds.isNotEmpty;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   void _toggleSelection(String id) {
     setState(() {
@@ -32,12 +39,40 @@ class _GaleriScreenState extends State<GaleriScreen> {
   }
 
   void _clearSelection() {
+    if (_selectedIds.isEmpty) return;
     setState(_selectedIds.clear);
+  }
+
+  void _tampilkanSnackBarAman(String pesan) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.hideCurrentSnackBar();
+      messenger?.showSnackBar(SnackBar(content: Text(pesan)));
+    });
+  }
+
+  String _labelUrutan(UrutanFoto urutan) {
+    switch (urutan) {
+      case UrutanFoto.terbaru:
+        return 'Terbaru';
+      case UrutanFoto.terlama:
+        return 'Terlama';
+      case UrutanFoto.judulAsc:
+        return 'Judul (A-Z)';
+      case UrutanFoto.judulDesc:
+        return 'Judul (Z-A)';
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final sedangMemuat = context.watch<DokumentasiProvider>().sedangMemuat;
+    final sedangMemuat = context.select<DokumentasiProvider, bool>(
+      (p) => p.sedangMemuat,
+    );
+    final urutanAktif = context.select<DokumentasiProvider, UrutanFoto>(
+      (p) => p.urutan,
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -61,6 +96,32 @@ class _GaleriScreenState extends State<GaleriScreen> {
               icon: const Icon(Icons.delete),
               tooltip: 'Hapus foto terpilih',
               onPressed: () => _konfirmasiHapusMassal(context),
+            )
+          else
+            PopupMenuButton<UrutanFoto>(
+              icon: const Icon(Icons.sort),
+              tooltip: 'Urutkan foto',
+              initialValue: urutanAktif,
+              onSelected: (value) {
+                context.read<DokumentasiProvider>().ubahUrutan(value);
+              },
+              itemBuilder: (popupContext) => UrutanFoto.values
+                  .map(
+                    (opsi) => PopupMenuItem<UrutanFoto>(
+                      value: opsi,
+                      child: Row(
+                        children: [
+                          if (opsi == urutanAktif)
+                            const Icon(Icons.check, size: 18)
+                          else
+                            const SizedBox(width: 18),
+                          const SizedBox(width: 8),
+                          Text(_labelUrutan(opsi)),
+                        ],
+                      ),
+                    ),
+                  )
+                  .toList(),
             ),
         ],
       ),
@@ -69,66 +130,111 @@ class _GaleriScreenState extends State<GaleriScreen> {
           if (provider.kosong) {
             if (_selectedIds.isNotEmpty) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted) setState(_selectedIds.clear);
+                if (mounted) _clearSelection();
               });
             }
             return const EmptyState();
           }
 
-          return GridView.builder(
-            padding: const EdgeInsets.all(16),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-              childAspectRatio: 0.85,
-            ),
-            itemCount: provider.daftarFoto.length,
-            itemBuilder: (context, indeks) {
-              final foto = provider.daftarFoto[indeks];
-              final isSelected = _selectedIds.contains(foto.id);
+          final daftarTampil = provider.filteredFoto;
 
-              final card = FotoCard(
-                foto: foto,
-                selectionMode: _isSelectionMode,
-                isSelected: isSelected,
-                onTap: () {
-                  if (_isSelectionMode) {
-                    _toggleSelection(foto.id);
-                  } else {
-                    _bukaDetail(context, foto);
-                  }
-                },
-                onLongPress: () {
-                  if (_isSelectionMode) {
-                    _toggleSelection(foto.id);
-                  } else {
-                    _toggleSelection(foto.id);
-                  }
-                },
-              );
-
-              if (_isSelectionMode) return card;
-
-              return Dismissible(
-                key: ValueKey(foto.id),
-                direction: DismissDirection.endToStart,
-                background: Container(
-                  color: Colors.red,
-                  alignment: Alignment.centerRight,
-                  padding: const EdgeInsets.only(right: 16),
-                  child: const Icon(Icons.delete, color: Colors.white),
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _searchController,
+                  builder: (context, value, _) {
+                    return TextField(
+                      controller: _searchController,
+                      onChanged: (text) {
+                        context.read<DokumentasiProvider>().cari(text);
+                      },
+                      decoration: InputDecoration(
+                        hintText: 'Cari berdasarkan judul foto...',
+                        prefixIcon: const Icon(Icons.search),
+                        suffixIcon: value.text.isEmpty
+                            ? null
+                            : IconButton(
+                                icon: const Icon(Icons.clear),
+                                onPressed: () {
+                                  _searchController.clear();
+                                  context.read<DokumentasiProvider>().cari('');
+                                },
+                              ),
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    );
+                  },
                 ),
-                confirmDismiss: (_) => _konfirmasiHapus(context, foto),
-                onDismissed: (_) {
-                  provider.hapusFoto(foto.id);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Foto "${foto.judul}" dihapus')),
-                  );
-                },
-                child: card,
-              );
-            },
+              ),
+              Expanded(
+                child: daftarTampil.isEmpty
+                    ? const Center(child: Text('Foto tidak ditemukan'))
+                    : GridView.builder(
+                        padding: const EdgeInsets.all(16),
+                        gridDelegate:
+                            const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 2,
+                              crossAxisSpacing: 12,
+                              mainAxisSpacing: 12,
+                              childAspectRatio: 0.85,
+                            ),
+                        itemCount: daftarTampil.length,
+                        itemBuilder: (context, indeks) {
+                          final foto = daftarTampil[indeks];
+                          final isSelected = _selectedIds.contains(foto.id);
+
+                          final card = FotoCard(
+                            key: ValueKey('card_${foto.id}'),
+                            foto: foto,
+                            selectionMode: _isSelectionMode,
+                            isSelected: isSelected,
+                            onTap: () {
+                              if (_isSelectionMode) {
+                                _toggleSelection(foto.id);
+                              } else {
+                                _bukaDetail(context, foto);
+                              }
+                            },
+                            onLongPress: () {
+                              if (_isSelectionMode) {
+                                _toggleSelection(foto.id);
+                              } else {
+                                _tampilkanOpsi(context, provider, foto);
+                              }
+                            },
+                          );
+
+                          if (_isSelectionMode) return card;
+
+                          return Dismissible(
+                            key: ValueKey('dismiss_${foto.id}'),
+                            direction: DismissDirection.endToStart,
+                            background: Container(
+                              color: Colors.red,
+                              alignment: Alignment.centerRight,
+                              padding: const EdgeInsets.only(right: 16),
+                              child: const Icon(
+                                Icons.delete,
+                                color: Colors.white,
+                              ),
+                            ),
+                            confirmDismiss: (_) =>
+                                _konfirmasiHapus(context, foto),
+                            onDismissed: (_) {
+                              provider.hapusFoto(foto.id);
+                              _tampilkanSnackBarAman(
+                                'Foto "${foto.judul}" dihapus',
+                              );
+                            },
+                            child: card,
+                          );
+                        },
+                      ),
+              ),
+            ],
           );
         },
       ),
@@ -144,6 +250,122 @@ class _GaleriScreenState extends State<GaleriScreen> {
                   : const Icon(Icons.add_a_photo),
             ),
     );
+  }
+
+  void _tampilkanOpsi(
+    BuildContext context,
+    DokumentasiProvider provider,
+    FotoDokumentasi foto,
+  ) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.visibility),
+              title: const Text('Lihat Detail'),
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                _bukaDetail(context, foto);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit),
+              title: const Text('Ubah Judul'),
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted) return;
+                  _tampilkanDialogUbahJudul(context, provider, foto);
+                });
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.check_box_outlined),
+              title: const Text('Pilih Foto'),
+              onTap: () {
+                Navigator.of(sheetContext).pop();
+                _toggleSelection(foto.id);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete),
+              title: const Text('Hapus Foto'),
+              onTap: () async {
+                Navigator.of(sheetContext).pop();
+                final yakin = await _konfirmasiHapus(context, foto);
+                if (yakin && mounted) {
+                  provider.hapusFoto(foto.id);
+                  _tampilkanSnackBarAman('Foto "${foto.judul}" dihapus');
+                }
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _tampilkanDialogUbahJudul(
+    BuildContext context,
+    DokumentasiProvider provider,
+    FotoDokumentasi foto,
+  ) async {
+    final controller = TextEditingController(text: foto.judul);
+    String? pesanError;
+
+    final judulBaru = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setStateDialog) => AlertDialog(
+          title: const Text('Ubah Judul'),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            textInputAction: TextInputAction.done,
+            decoration: InputDecoration(
+              labelText: 'Judul foto',
+              errorText: pesanError,
+              border: const OutlineInputBorder(),
+            ),
+            onSubmitted: (value) {
+              final trimmed = value.trim();
+              if (trimmed.isEmpty) {
+                setStateDialog(() => pesanError = 'Judul tidak boleh kosong');
+                return;
+              }
+              Navigator.of(dialogContext).pop(trimmed);
+            },
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Batal'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                final trimmed = controller.text.trim();
+                if (trimmed.isEmpty) {
+                  setStateDialog(() => pesanError = 'Judul tidak boleh kosong');
+                  return;
+                }
+                Navigator.of(dialogContext).pop(trimmed);
+              },
+              child: const Text('Simpan'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    controller.dispose();
+
+    if (judulBaru == null || !mounted) return;
+
+    provider.ubahJudul(foto.id, judulBaru);
+    _tampilkanSnackBarAman('Judul foto diperbarui');
   }
 
   Future<void> _konfirmasiHapusMassal(BuildContext context) async {
@@ -166,14 +388,12 @@ class _GaleriScreenState extends State<GaleriScreen> {
       ),
     );
 
-    if (yakin != true || !context.mounted) return;
+    if (yakin != true || !mounted) return;
 
     final idsToDelete = Set<String>.from(_selectedIds);
     context.read<DokumentasiProvider>().hapusBanyak(idsToDelete);
     _clearSelection();
-
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('$jumlah foto dihapus')));
+    _tampilkanSnackBarAman('$jumlah foto dihapus');
   }
 
   void _bukaDetail(BuildContext context, FotoDokumentasi foto) {
@@ -243,14 +463,10 @@ class _GaleriScreenState extends State<GaleriScreen> {
   }) async {
     final status = dariKamera ? await mintaIzinKamera() : StatusIzin.diizinkan;
 
-    if (!context.mounted) return;
+    if (!mounted) return;
 
     if (status == StatusIzin.ditolak) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Izin ditolak. Aktifkan izin untuk melanjutkan.'),
-        ),
-      );
+      _tampilkanSnackBarAman('Izin ditolak. Aktifkan izin untuk melanjutkan.');
       return;
     }
 
@@ -259,6 +475,7 @@ class _GaleriScreenState extends State<GaleriScreen> {
       return;
     }
 
+    if (!mounted) return;
     final provider = context.read<DokumentasiProvider>();
     if (dariKamera) {
       await provider.tambahDariKamera();
