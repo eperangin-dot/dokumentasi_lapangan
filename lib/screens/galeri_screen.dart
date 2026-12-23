@@ -7,6 +7,7 @@ import '../utils/izin_perangkat.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/foto_card.dart';
 import 'detail_foto_screen.dart';
+import 'kamera_preview_screen.dart';
 
 /// Layar utama: galeri foto dokumentasi lapangan.
 class GaleriScreen extends StatefulWidget {
@@ -435,6 +436,21 @@ class _GaleriScreenState extends State<GaleriScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            ListTile(
+              leading: const Icon(Icons.videocam),
+              title: const Text('Kamera Langsung (Live Preview)'),
+              onTap: () async {
+                Navigator.of(sheetContext).pop();
+                final tersimpan = await Navigator.of(context).push<bool>(
+                  MaterialPageRoute(
+                    builder: (_) => const KameraPreviewScreen(),
+                  ),
+                );
+                if (tersimpan == true && mounted) {
+                  _tampilkanSnackBarAman('Foto tersimpan dari kamera langsung');
+                }
+              },
+            ),
             ListTile(
               leading: const Icon(Icons.photo_camera),
               title: const Text('Ambil dari Kamera'),
